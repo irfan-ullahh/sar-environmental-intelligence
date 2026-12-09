@@ -9,6 +9,7 @@ use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Database\Eloquent\Relations\HasOne;
 
 #[Fillable([
     'region_name',
@@ -37,5 +38,14 @@ class SatelliteScan extends Model
     public function telemetryLogs(): HasMany
     {
         return $this->hasMany(TelemetryLog::class);
+    }
+
+    /**
+     * The single most recent telemetry record, eager-loaded to keep the
+     * dashboard free of per-scan queries.
+     */
+    public function latestTelemetryLog(): HasOne
+    {
+        return $this->hasOne(TelemetryLog::class)->latestOfMany('recorded_at');
     }
 }

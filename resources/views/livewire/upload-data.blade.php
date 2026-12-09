@@ -8,9 +8,16 @@
     </div>
 
     @if (session('upload-status'))
-        <div class="rounded-xl border border-[#10b981]/30 bg-[#10b981]/10 px-4 py-3 text-xs text-[#10b981]"
+        <div class="rounded-xl border border-(--success)/30 bg-(--success)/10 px-4 py-3 text-xs text-(--success)"
             role="status">
             {{ session('upload-status') }}
+        </div>
+    @endif
+
+    @if (session('upload-error'))
+        <div class="rounded-xl border border-(--error)/30 bg-(--error)/10 px-4 py-3 text-xs text-(--error)"
+            role="alert">
+            {{ session('upload-error') }}
         </div>
     @endif
 
@@ -30,7 +37,7 @@
                     <input type="text" wire:model.blur="region_name" placeholder="Amazon Basin"
                         class="w-full rounded-lg border border-(--border-color) p-2.5 text-[13px] hover:border-(--accent) focus:border-(--accent)">
                     @error('region_name')
-                        <span class="text-xs font-medium text-red-500">{{ $message }}</span>
+                        <span class="text-xs font-medium text-(--error)">{{ $message }}</span>
                     @enderror
                 </label>
 
@@ -40,7 +47,7 @@
                         placeholder="e.g. 34.0151"
                         class="w-full rounded-lg border border-(--border-color) p-2.5 font-mono text-[13px] tabular-nums placeholder:text-(--text-secondary) hover:border-(--accent) focus:border-(--accent)">
                     @error('latitude')
-                        <span class="text-xs font-medium text-red-500">{{ $message }}</span>
+                        <span class="text-xs font-medium text-(--error)">{{ $message }}</span>
                     @enderror
                 </label>
 
@@ -50,7 +57,7 @@
                         placeholder="e.g. 71.5249"
                         class="w-full rounded-lg border border-(--border-color) p-2.5 font-mono text-[13px] tabular-nums placeholder:text-(--text-secondary) hover:border-(--accent) focus:border-(--accent)">
                     @error('longitude')
-                        <span class="text-xs font-medium text-red-500">{{ $message }}</span>
+                        <span class="text-xs font-medium text-(--error)">{{ $message }}</span>
                     @enderror
                 </label>
             </div>
@@ -63,7 +70,7 @@
                     ['name' => 'Mekong Delta', 'latitude' => 10.0452, 'longitude' => 105.7469],
                 ] as $preset)
                     <button type="button"
-                        @click="$wire.region_name = '{{ $preset['name'] }}'; $wire.latitude = {{ $preset['latitude'] }}; $wire.longitude = {{ $preset['longitude'] }}"
+                        @click="$wire.region_name = @js($preset['name']); $wire.latitude = {{ $preset['latitude'] }}; $wire.longitude = {{ $preset['longitude'] }}"
                         class="rounded-full border border-(--border-color) bg-(--bg-hover)/60 px-2.5 py-1 text-[10px] text-(--text-secondary) transition hover:border-(--accent) hover:text-(--text-primary)">
                         {{ $preset['name'] }}
                     </button>
@@ -72,7 +79,7 @@
 
             <div class="mt-6 flex justify-end">
                 <button type="submit" wire:loading.attr="disabled" wire:target="saveRegion"
-                    class="inline-flex w-full items-center justify-center gap-2 rounded-lg bg-[#4d49ff] px-5 py-2.5 text-xs font-medium text-white transition hover:bg-[#3f3bd9] disabled:cursor-not-allowed disabled:opacity-60 sm:w-auto">
+                    class="inline-flex w-full items-center justify-center gap-2 rounded-lg bg-(--accent) px-5 py-2.5 text-xs font-medium text-white transition hover:bg-(--accent-hover) disabled:cursor-not-allowed disabled:opacity-60 sm:w-auto">
                     <svg wire:loading.remove wire:target="saveRegion" class="h-4 w-4" viewBox="0 0 24 24" fill="none"
                         stroke="currentColor" stroke-width="1.8" aria-hidden="true">
                         <path d="M4 13.5 20 4l-3.5 16-5.2-5.2L7 18l1.5-5.5L4 13.5Z" stroke-linecap="round"
@@ -130,9 +137,9 @@
                             <td class="whitespace-nowrap px-3 py-2.5">
                                 @php
                                     $statusClasses = match ($scan->status) {
-                                        'alert' => 'bg-red-500/10 text-red-400 border border-red-500/20',
-                                        'monitoring' => 'bg-amber-500/10 text-amber-400 border border-amber-500/20',
-                                        'active' => 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/20',
+                                        'alert' => 'bg-(--error-bg) text-(--error) border border-(--error)',
+                                        'monitoring' => 'bg-(--warning-bg) text-(--warning) border border-amber-500/20',
+                                        'active' => 'bg-(--success-bg) text-(--success) border border-emerald-500/20',
                                         default => 'bg-(--bg-hover) text-(--text-secondary) border border-(--border-color)',
                                     };
                                 @endphp
@@ -156,7 +163,7 @@
                                     <button type="button" wire:click="deleteRegion({{ $scan->id }})"
                                         wire:confirm="Remove this region and its telemetry logs?"
                                         title="Delete region"
-                                        class="rounded-lg p-1.5 text-(--text-secondary) transition hover:bg-red-500/10 hover:text-red-400">
+                                        class="rounded-lg p-1.5 text-(--text-secondary) transition hover:bg-(--error-bg) hover:text-(--error)">
                                         <svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor"
                                             stroke-width="1.8" aria-hidden="true">
                                             <path d="M4 7h16m-10 4v6m4-6v6M9 7V4h6v3m-9 0 1 13h10l1-13" stroke-linecap="round"

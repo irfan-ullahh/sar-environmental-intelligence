@@ -6,9 +6,11 @@ namespace App\Livewire;
 
 use App\Models\SatelliteScan;
 use App\Models\TelemetryLog;
+use App\Support\TelemetryMetrics;
 use Illuminate\Contracts\View\View;
 use Illuminate\Database\Eloquent\Collection as EloquentCollection;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Cache;
 use Livewire\Attributes\Layout;
 use Livewire\Attributes\Title;
 use Livewire\Attributes\Url;
@@ -18,14 +20,18 @@ use Livewire\Component;
 #[Title('Analytics & Historical Analysis')]
 final class Analytics extends Component
 {
+    private const ALLOWED_PERIODS = ['7', '30', '90', '365'];
+
     #[Url]
     public string $period = '30';
 
+    /** @var array<string, mixed> */
     public array $chartData = [];
 
+    /** @var array<string, float|int> */
     public array $metrics = [];
 
-    public function updatedPeriod(string $value): void
+    public function updatedPeriod(): void
     {
         $payload = $this->analyticsPayload();
         $this->chartData = $payload['chartData'];
@@ -47,17 +53,35 @@ final class Analytics extends Component
         return view('livewire.analytics', $payload);
     }
 
+    /**
+     * @return array{chartData: array<string, mixed>, comparisonRows: array<int, array<string, mixed>>, days: int, metrics: array<string, float|int>, systemHealth: array<int, array<string, string>>}
+     */
     private function analyticsPayload(): array
     {
-        $days = in_array($this->period, ['7', '30', '90', '365'], true) ? (int) $this->period : 30;
+        $days = in_array($this->period, self::ALLOWED_PERIODS, true) ? (int) $this->period : 30;
         $startDate = now()->subDays($days);
+        $latestActivity = max(
+            (string) SatelliteScan::query()->max('scanned_at'),
+            (string) TelemetryLog::query()->max('recorded_at'),
+        );
+        $cacheKey = sprintf('analytics:%d:%s', $days, md5($latestActivity));
 
+        return Cache::remember($cacheKey, now()->addSeconds(45), fn (): array => $this->buildPayload($days, $startDate));
+    }
+
+    /**
+     * @return array{chartData: array<string, mixed>, comparisonRows: array<int, array<string, mixed>>, days: int, metrics: array<string, float|int>, systemHealth: array<int, array<string, string>>}
+     */
+    private function buildPayload(int $days, Carbon $startDate): array
+    {
         $scans = SatelliteScan::query()
             ->where('scanned_at', '>=', $startDate)
             ->withCount('telemetryLogs')
             ->latest('scanned_at')
             ->get();
+
         $telemetryLogs = TelemetryLog::query()
+            ->select(['id', 'satellite_scan_id', 'signal_intensity', 'moisture_index', 'recorded_at', 'metrics'])
             ->whereIn('satellite_scan_id', $scans->pluck('id'))
             ->where('recorded_at', '>=', $startDate)
             ->where(function ($query): void {
@@ -73,7 +97,7 @@ final class Analytics extends Component
                 'region' => $region,
                 'scans' => $regionScans->sum('telemetry_logs_count'),
                 'alerts' => $regionScans->where('status', 'alert')->count(),
-                'data_processed' => $regionScans->sum(fn (SatelliteScan $scan): float => $this->dataProcessed($scan)),
+                'data_processed' => round($regionScans->sum(fn (SatelliteScan $scan): float => TelemetryMetrics::dataProcessed($scan)), 1),
             ])
             ->sortByDesc('alerts')
             ->take(5)
@@ -83,21 +107,22 @@ final class Analytics extends Component
         $dailyMetrics = $telemetryLogs
             ->groupBy(fn (TelemetryLog $log): string => $log->recorded_at->toDateString())
             ->sortKeys();
+
         $chartData = [
             'labels' => $dailyMetrics->keys()
                 ->map(fn (string $date): string => Carbon::parse($date)->format('M d'))
                 ->values()
                 ->all(),
             'flood_area' => $dailyMetrics
-                ->map(fn (EloquentCollection $logs): float => $this->deriveHistoricalMetrics($logs)['flood_area'])
+                ->map(fn (EloquentCollection $logs): float => TelemetryMetrics::deriveLayerMetrics($logs)['flood_area'])
                 ->values()
                 ->all(),
             'vegetation_loss' => $dailyMetrics
-                ->map(fn (EloquentCollection $logs): float => $this->deriveHistoricalMetrics($logs)['vegetation_loss'])
+                ->map(fn (EloquentCollection $logs): float => TelemetryMetrics::deriveLayerMetrics($logs)['vegetation_loss'])
                 ->values()
                 ->all(),
             'soil_saturation' => $dailyMetrics
-                ->map(fn (EloquentCollection $logs): float => $this->deriveHistoricalMetrics($logs)['soil_saturation'])
+                ->map(fn (EloquentCollection $logs): float => TelemetryMetrics::deriveLayerMetrics($logs)['soil_saturation'])
                 ->values()
                 ->all(),
             'regions' => collect($comparisonRows)->pluck('region')->all(),
@@ -109,7 +134,7 @@ final class Analytics extends Component
             'distribution_values' => $scans->groupBy('scan_type')->map->count()->values()->all(),
         ];
 
-        $totalDataProcessed = $scans->sum(fn (SatelliteScan $scan): float => $this->dataProcessed($scan));
+        $totalDataProcessed = round($scans->sum(fn (SatelliteScan $scan): float => TelemetryMetrics::dataProcessed($scan)), 1);
         $healthyScansCount = $scans
             ->filter(fn (SatelliteScan $scan): bool => in_array($scan->status, ['active', 'monitoring'], true)
                 && ! data_get($scan->metrics, 'error'))
@@ -117,18 +142,18 @@ final class Analytics extends Component
         $averageUptime = round(($healthyScansCount / max(1, $scans->count())) * 100, 1);
         $latestTelemetry = $telemetryLogs->first();
         $signalValues = $telemetryLogs
-            ->map(fn (TelemetryLog $log): float => $this->resolvedSignal($log))
+            ->map(fn (TelemetryLog $log): float => TelemetryMetrics::resolvedSignal($log))
             ->values();
         $signalIntensity = $signalValues->isNotEmpty()
             ? sprintf('%.1f dB', (float) $signalValues->avg())
             : 'Awaiting data';
 
         $systemHealth = [
-            ['label' => 'Ground Station Link', 'value' => $latestTelemetry !== null ? 'Stable' : 'Awaiting data', 'tone' => 'text-[#10b981]'],
-            ['label' => 'Signal Intensity', 'value' => $signalIntensity, 'tone' => 'text-[#10b981]'],
-            ['label' => 'Moisture Index', 'value' => $latestTelemetry !== null ? number_format($latestTelemetry->moisture_index, 3) : 'Awaiting data', 'tone' => 'text-[#10b981]'],
-            ['label' => 'Satellite Uptime', 'value' => $averageUptime.'%', 'tone' => 'text-[#10b981]'],
-            ['label' => 'Telemetry Records', 'value' => number_format($telemetryLogs->count()), 'tone' => 'text-[#10b981]'],
+            ['label' => 'Ground Station Link', 'value' => $latestTelemetry !== null ? 'Stable' : 'Awaiting data', 'tone' => 'text-(--success)'],
+            ['label' => 'Signal Intensity', 'value' => $signalIntensity, 'tone' => 'text-(--success)'],
+            ['label' => 'Moisture Index', 'value' => $latestTelemetry !== null ? number_format((float) $latestTelemetry->moisture_index, 3) : 'Awaiting data', 'tone' => 'text-(--success)'],
+            ['label' => 'Satellite Uptime', 'value' => $averageUptime.'%', 'tone' => 'text-(--success)'],
+            ['label' => 'Telemetry Records', 'value' => number_format($telemetryLogs->count()), 'tone' => 'text-(--success)'],
         ];
 
         return [
@@ -142,52 +167,6 @@ final class Analytics extends Component
                 'total_scans' => $scans->count(),
             ],
             'systemHealth' => $systemHealth,
-        ];
-    }
-
-    private function dataProcessed(SatelliteScan $scan): float
-    {
-        return (float) (data_get($scan->metrics, 'data_processed_tb')
-            ?: round($scan->telemetry_logs_count * 42.5, 1));
-    }
-
-    private function resolvedSignal(TelemetryLog $log): float
-    {
-        $signal = (float) $log->signal_intensity;
-
-        if ($signal !== 88.5) {
-            return $signal;
-        }
-
-        return round(82.0 + (max(0.0, min(1.0, (float) $log->moisture_index)) * 9.5), 1);
-    }
-
-    /**
-     * @return array{flood_area: float, vegetation_loss: float, soil_saturation: float}
-     */
-    private function deriveHistoricalMetrics(EloquentCollection $telemetryLogs): array
-    {
-        $moistureValues = $telemetryLogs
-            ->pluck('moisture_index')
-            ->filter(fn (mixed $value): bool => is_numeric($value))
-            ->map(fn (mixed $value): float => (float) $value);
-        $precipitationValues = $telemetryLogs
-            ->map(fn (TelemetryLog $log): mixed => data_get($log->metrics, 'precipitation_mm'))
-            ->filter(fn (mixed $value): bool => is_numeric($value))
-            ->map(fn (mixed $value): float => (float) $value);
-        $temperatureValues = $telemetryLogs
-            ->map(fn (TelemetryLog $log): mixed => data_get($log->metrics, 'temperature_c'))
-            ->filter(fn (mixed $value): bool => is_numeric($value))
-            ->map(fn (mixed $value): float => (float) $value);
-        $avgMoisture = $moistureValues->isNotEmpty() ? (float) $moistureValues->avg() : 0.0;
-        $avgPrecip = $precipitationValues->isNotEmpty() ? (float) $precipitationValues->avg() : 0.0;
-        $maxPrecip = $precipitationValues->isNotEmpty() ? (float) $precipitationValues->max() : 0.0;
-        $avgTemp = $temperatureValues->isNotEmpty() ? (float) $temperatureValues->avg() : 0.0;
-
-        return [
-            'flood_area' => round(max(0, ($avgMoisture * 420) + ($maxPrecip * 18.5)), 1),
-            'vegetation_loss' => round(max(0, min(100, (1 - $avgMoisture) * 35 + max(0, ($avgTemp - 20) * 1.4))), 1),
-            'soil_saturation' => round(min(100, $avgMoisture * 100), 1),
         ];
     }
 }

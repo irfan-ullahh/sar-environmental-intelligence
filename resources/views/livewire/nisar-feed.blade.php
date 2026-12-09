@@ -72,7 +72,7 @@
                                 <td class="px-2 py-2.5 text-[11px]">{{ $pass['pass_time'] }}</td>
                                 <td class="max-w-[110px] truncate px-2 py-2.5 text-[11px]">{{ $pass['coverage'] }}</td>
                                 <td class="px-2 py-2.5 text-[11px]">
-                                    <span class="{{ $pass['status'] === 'alert' ? 'text-red-500' : ($pass['status'] === 'active' ? 'text-[#10b981]' : 'text-orange-500') }}">
+                                    <span class="{{ $pass['status'] === 'alert' ? 'text-(--error)' : ($pass['status'] === 'active' ? 'text-(--success)' : 'text-(--warning)') }}">
                                         {{ ucfirst($pass['status']) }}
                                     </span>
                                 </td>
@@ -96,7 +96,7 @@
                     <div class="rounded-lg border border-(--border-color) p-3" wire:key="downlink-{{ $downlink['station'] }}">
                         <div class="flex items-center justify-between gap-3">
                             <span class="truncate text-xs text-(--text-primary)">{{ $downlink['station'] }}</span>
-                            <span class="{{ $downlink['status'] === 'Degraded' ? 'text-red-500' : ($downlink['status'] === 'Standby' ? 'text-orange-500' : 'text-[#10b981]') }} text-[10px] font-medium">{{ $downlink['status'] }}</span>
+                            <span class="{{ $downlink['status'] === 'Degraded' ? 'text-(--error)' : ($downlink['status'] === 'Standby' ? 'text-(--warning)' : 'text-(--success)') }} text-[10px] font-medium">{{ $downlink['status'] }}</span>
                         </div>
                         <div class="mt-2 flex justify-between text-[10px] text-(--text-secondary)">
                             <span>{{ $downlink['last_contact'] }}</span>

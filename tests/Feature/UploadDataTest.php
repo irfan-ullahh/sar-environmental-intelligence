@@ -69,6 +69,31 @@ final class UploadDataTest extends TestCase
             && $request['parameters'] === 'T2M,PRECTOTCORR,GWETTOP,RH2M');
     }
 
+    public function test_region_submission_reports_when_nasa_returns_no_usable_data(): void
+    {
+        Http::fake([
+            NasaPowerService::ENDPOINT.'*' => Http::response([
+                'properties' => [
+                    'parameter' => [
+                        'TS' => ['20261112' => -999],
+                        'PRECTOTCORR' => ['20261112' => -999],
+                    ],
+                ],
+            ]),
+        ]);
+
+        Livewire::test(UploadData::class)
+            ->set('region_name', 'Empty Basin')
+            ->set('latitude', '0')
+            ->set('longitude', '0')
+            ->call('saveRegion')
+            ->assertHasErrors(['region_name'])
+            ->assertSee('NASA POWER returned no usable observations');
+
+        $this->assertDatabaseCount('satellite_scans', 0);
+        $this->assertDatabaseCount('telemetry_logs', 0);
+    }
+
     public function test_region_submission_requires_valid_coordinates_and_metadata(): void
     {
         Livewire::test(UploadData::class)

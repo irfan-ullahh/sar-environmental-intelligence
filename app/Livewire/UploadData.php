@@ -7,29 +7,29 @@ namespace App\Livewire;
 use App\Models\SatelliteScan;
 use App\Models\TelemetryLog;
 use App\Services\NasaPowerService;
+use App\Support\TelemetryMetrics;
 use Illuminate\Contracts\View\View;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Livewire\Attributes\Layout;
 use Livewire\Attributes\Title;
+use Livewire\Attributes\Validate;
 use Livewire\Component;
 
 #[Layout('components.layouts.app')]
 #[Title('Add Scan Region')]
 final class UploadData extends Component
 {
+    #[Validate('required|string|max:255')]
     public string $region_name = '';
 
+    #[Validate('required|numeric|between:-90,90')]
     public ?float $latitude = null;
 
+    #[Validate('required|numeric|between:-180,180')]
     public ?float $longitude = null;
-
-    protected array $rules = [
-        'region_name' => 'required|string|max:255',
-        'latitude' => 'required|numeric|between:-90,90',
-        'longitude' => 'required|numeric|between:-180,180',
-    ];
 
     public function saveRegion(NasaPowerService $nasaService): void
     {
@@ -50,12 +50,26 @@ final class UploadData extends Component
             ]);
         }
 
+        $hasUsableObservation = collect($historicalData)->contains(
+            static fn (array $row): bool => ($row['temperature_c'] ?? null) !== null
+                || ($row['precipitation_mm'] ?? null) !== null
+                || ($row['moisture_index'] ?? null) !== null,
+        );
+
+        if (! $hasUsableObservation) {
+            $message = 'NASA POWER returned no usable observations for those coordinates. Please try again.';
+            $this->addError('region_name', $message);
+            session()->flash('upload-error', $message);
+
+            return;
+        }
+
         $latestData = $this->latestAvailableRecord($historicalData);
         $dailyRecords = $historicalData;
         $telemetrySummary = $this->summarizeHistoricalData($historicalData);
         $resolvedScanType = $this->resolveScanType($latestData);
         $moistureIndex = max(0.0, min(1.0, (float) ($latestData['moisture_index'] ?? 0.0)));
-        $signalIntensity = round(82.0 + ($moistureIndex * 9.5), 1);
+        $signalIntensity = TelemetryMetrics::signal(88.5, $moistureIndex);
         $scannedAt = now();
 
         DB::transaction(function () use (
@@ -134,6 +148,11 @@ final class UploadData extends Component
             TelemetryLog::insert($telemetryLogs);
         });
 
+        Cache::forget('interactive-map:regions');
+        Cache::forget('layer-regions:flood_mapping');
+        Cache::forget('layer-regions:vegetation_changing');
+        Cache::forget('layer-regions:soil_moisture');
+
         $this->reset(['region_name', 'latitude', 'longitude']);
         $this->resetValidation();
         session()->flash('upload-status', 'Region telemetry ingested successfully.');
@@ -151,6 +170,11 @@ final class UploadData extends Component
             $scan->telemetryLogs()->delete();
             $scan->delete();
         });
+
+        Cache::forget('interactive-map:regions');
+        Cache::forget('layer-regions:flood_mapping');
+        Cache::forget('layer-regions:vegetation_changing');
+        Cache::forget('layer-regions:soil_moisture');
 
         session()->flash('upload-status', 'Region and telemetry logs removed.');
     }

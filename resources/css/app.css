@@ -28,17 +28,21 @@
     color-scheme: light;
     --sidebar-w: 280px;
 
-    --bg-primary: #f8fafc;
+    --bg-primary: #f5f8fc;
     --bg-surface: #ffffff;
-    --bg-hover: #f1f5f9;
-    --border-color: #e2e8f0;
-    --text-primary: #0f172a;
-    --text-secondary: #64748b;
+    --bg-hover: #eef3f9;
+    --border-color: #dbe5f2;
+    --text-primary: #10243f;
+    --text-secondary: #5f728a;
 
-    /* Accent */
-    --accent: #4f46e5;
-    --accent-hover: #4338ca;
-    --accent-bg: #e0e7ff;
+    /* Brand / Accent (Elite Vision navy) */
+    --accent: #1f5f9f;
+    --accent-hover: #184d82;
+    --accent-bg: #e7f1fb;
+
+    /* Brand highlight (Elite Vision red) */
+    --brand-red: #d64550;
+    --brand-red-bg: #fdebec;
 
     /* Success */
     --success: #10b981;
@@ -51,25 +55,29 @@
     --warning-bg: #fffbeb;
 
     /* Error */
-    --error: #ef4444;
-    --error-hover: #dc2626;
-    --error-bg: #fef2f2;
+    --error: #dc3f4a;
+    --error-hover: #c5323d;
+    --error-bg: #fdebec;
 }
 
 .dark {
     color-scheme: dark;
 
-    --bg-primary: #09090b;
-    --bg-surface: #121214;
-    --bg-hover: #1c1c20;
-    --border-color: #27272a;
-    --text-primary: #f4f4f5;
-    --text-secondary: #a1a1aa;
+    --bg-primary: #08111d;
+    --bg-surface: #0f1b2d;
+    --bg-hover: #16263c;
+    --border-color: #243852;
+    --text-primary: #eef4fb;
+    --text-secondary: #9ab0c9;
 
-    /* Accent */
-    --accent: #6366f1;
-    --accent-hover: #818cf8;
-    --accent-bg: rgba(99, 102, 241, 0.15);
+    /* Brand / Accent */
+    --accent: #4d93e6;
+    --accent-hover: #73aef3;
+    --accent-bg: rgba(77, 147, 230, 0.16);
+
+    /* Brand highlight */
+    --brand-red: #e45a65;
+    --brand-red-bg: rgba(228, 90, 101, 0.14);
 
     /* Success */
     --success: #34d399;
@@ -82,9 +90,9 @@
     --warning-bg: rgba(245, 158, 11, 0.15);
 
     /* Error */
-    --error: #f87171;
-    --error-hover: #fca5a5;
-    --error-bg: rgba(239, 68, 68, 0.15);
+    --error: #f06a74;
+    --error-hover: #f48a92;
+    --error-bg: rgba(228, 90, 101, 0.16);
 }
 
 html.sidebar-collapsed {

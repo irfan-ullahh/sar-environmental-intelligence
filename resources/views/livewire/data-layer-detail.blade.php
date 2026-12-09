@@ -34,7 +34,7 @@
         </div>
         <div class="rounded-xl border border-(--border-color) bg-(--bg-surface) p-4">
             <p class="text-[10px] text-(--text-secondary)">Active alerts</p>
-            <p class="mt-2 text-2xl font-semibold text-red-500">{{ number_format($metrics['alerts']) }}</p>
+            <p class="mt-2 text-2xl font-semibold text-(--error)">{{ number_format($metrics['alerts']) }}</p>
         </div>
         <div class="rounded-xl border border-(--border-color) bg-(--bg-surface) p-4">
             <p class="text-[10px] text-(--text-secondary)">Regions monitored</p>
@@ -129,12 +129,12 @@
                 <div class="space-y-2">
                     @forelse ($alerts as $alert)
                         <div class="flex items-center gap-3 rounded-lg p-2 hover:bg-(--bg-hover)" wire:key="layer-alert-{{ $alert->id }}">
-                            <span class="size-2 shrink-0 rounded-full bg-red-500"></span>
+                            <span class="size-2 shrink-0 rounded-full bg-(--error)"></span>
                             <div class="min-w-0 flex-1">
                                 <p class="truncate text-[11px] text-(--text-primary)">{{ $alert->region_name }}</p>
                                 <p class="text-[9px] text-(--text-secondary)">{{ $alert->scanned_at->diffForHumans() }}</p>
                             </div>
-                            <span class="text-[10px] text-red-500">Alert</span>
+                            <span class="text-[10px] text-(--error)">Alert</span>
                         </div>
                     @empty
                         <p class="text-[10px] text-(--text-secondary)">No alerts in this layer.</p>
@@ -162,7 +162,7 @@
                         <tr wire:key="layer-region-{{ $row['region'] }}">
                             <td>{{ $row['region'] }}</td>
                             <td>{{ number_format($row['acquisitions']) }}</td>
-                            <td class="{{ $row['alerts'] > 0 ? 'text-red-500' : '' }}">{{ number_format($row['alerts']) }}</td>
+                            <td class="{{ $row['alerts'] > 0 ? 'text-(--error)' : '' }}">{{ number_format($row['alerts']) }}</td>
                             <td>{{ number_format($row['metric'], 1) }} {{ $definition['unit'] }}</td>
                             <td>{{ $row['signal'] !== null ? number_format($row['signal'], 1).' dB' : 'N/A' }}</td>
                         </tr>

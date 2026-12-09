@@ -1,5 +1,7 @@
 <?php
 
+declare(strict_types=1);
+
 namespace App\Livewire;
 
 use App\Models\SatelliteScan;
@@ -10,8 +12,8 @@ use Livewire\Attributes\Title;
 use Livewire\Component;
 
 #[Layout('components.layouts.app')]
-#[Title('Team Members — ')]
-class Team extends Component
+#[Title('Team Members')]
+final class Team extends Component
 {
     public function render(): View
     {

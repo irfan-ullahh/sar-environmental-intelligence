@@ -40,19 +40,26 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta name="robots" content="index, follow">
-    <meta name="color-scheme" content="dark light">
+    <meta name="color-scheme" content="light dark">
+    <meta name="theme-color" content="#f5f8fc" media="(prefers-color-scheme: light)">
+    <meta name="theme-color" content="#08111d" media="(prefers-color-scheme: dark)">
     <link rel="icon" type="image/webp" href="{{ asset('images/elite-vision.webp') }}">
     <link rel="apple-touch-icon" sizes="180x180" href="{{ asset('images/elite-vision.webp') }}">
-    <link rel="stylesheet" href="https://api.mapbox.com/mapbox-gl-js/v3.3.0/mapbox-gl.css">
     <title>{{ $title }} - Elite Vision</title>
 
     <script>
         (function () {
-            const stored = localStorage.getItem('theme');
-            const prefersDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
-            const theme = stored || (prefersDark ? 'dark' : 'dark');
-            document.documentElement.classList.toggle('dark', theme === 'dark');
-            document.documentElement.dataset.theme = theme;
+            try {
+                var stored = localStorage.getItem('theme');
+                var prefersDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
+                var theme = (stored === 'dark' || stored === 'light') ? stored : (prefersDark ? 'dark' : 'light');
+                var root = document.documentElement;
+                root.classList.toggle('dark', theme === 'dark');
+                root.dataset.theme = theme;
+                root.style.colorScheme = theme;
+            } catch (error) {
+                /* Ignore storage access errors in private mode. */
+            }
         })();
     </script>
     @vite(['resources/css/app.css', 'resources/js/app.js'])
@@ -62,7 +69,7 @@
     <div id="app" class="flex">
         <div id="nav-backdrop" aria-hidden="true"></div>
 
-        <aside id="navigation" aria-label="Primary" x-data="{ filter: '{{ strtolower((string) request()->query('sidebar', '')) }}' }"
+        <aside id="navigation" aria-label="Primary" x-data="{ filter: @js(strtolower((string) request()->query('sidebar', ''))) }"
             @sidebar-filter-updated.window="filter = ($event.detail.filter || '').toLowerCase().trim()"
             class="fixed inset-y-0 left-0 z-40 flex flex-col p-3 bg-(--bg-surface) border-r border-(--border-color) overflow-hidden">
             <div class="flex justify-between items-center mb-10 shrink-0">

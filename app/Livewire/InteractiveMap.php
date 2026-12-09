@@ -6,9 +6,12 @@ namespace App\Livewire;
 
 use App\Models\SatelliteScan;
 use App\Models\TelemetryLog;
+use App\Support\TelemetryMetrics;
 use Illuminate\Contracts\View\View;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Collection as SupportCollection;
+use Illuminate\Support\Facades\Cache;
 use Livewire\Attributes\Layout;
 use Livewire\Attributes\Title;
 use Livewire\Attributes\Url;
@@ -37,10 +40,17 @@ final class InteractiveMap extends Component
 
     public function selectScanPoint(int $scanId): void
     {
-        $scan = SatelliteScan::find($scanId);
+        $scan = SatelliteScan::query()
+            ->with(['latestTelemetryLog'])
+            ->find($scanId);
 
         if ($scan !== null) {
-            $telemetry = $scan->telemetryLogs()->latest('recorded_at')->get();
+            $telemetry = TelemetryLog::query()
+                ->where('satellite_scan_id', $scan->id)
+                ->latest('recorded_at')
+                ->limit(90)
+                ->get();
+
             $scan->metrics = $this->mergedScanMetrics($scan, $telemetry);
         }
 
@@ -64,15 +74,10 @@ final class InteractiveMap extends Component
     public function downloadReport(): StreamedResponse
     {
         $scans = $this->scans();
-        $telemetry = TelemetryLog::query()
-            ->whereIn('satellite_scan_id', $scans->pluck('id'))
-            ->latest('recorded_at')
-            ->get();
-        $telemetryByScan = $telemetry->groupBy('satellite_scan_id');
-        $scanCountsByRegion = $scans->groupBy('region_name')->map->count();
+        $telemetryByScan = $this->telemetryByScan($scans);
         $filename = 'elite-vision-interactive-map-report-'.now()->format('Y-m-d_H-i-s').'.csv';
 
-        return response()->stream(function () use ($scans, $telemetryByScan, $scanCountsByRegion): void {
+        return response()->streamDownload(function () use ($scans, $telemetryByScan): void {
             $file = fopen('php://output', 'w');
 
             if ($file === false) {
@@ -93,37 +98,33 @@ final class InteractiveMap extends Component
 
             foreach ($scans as $scan) {
                 $scanTelemetry = $telemetryByScan->get($scan->id, collect());
+                $scanCount = $scans->where('region_name', $scan->region_name)->count();
 
                 fputcsv($file, [
                     $scan->region_name,
                     $scan->status,
-                    $scanCountsByRegion->get($scan->region_name, 0),
-                    $scan->scanned_at->toDateTimeString(),
+                    $scanCount,
+                    $scan->scanned_at?->toDateTimeString(),
                     $scan->latitude,
                     $scan->longitude,
                     $scanTelemetry->count(),
                     $scanTelemetry->isNotEmpty()
-                        ? round((float) $scanTelemetry->map(fn (TelemetryLog $log): float => $this->resolvedSignal($log))->avg(), 2)
+                        ? round((float) $scanTelemetry->map(fn (TelemetryLog $log): float => TelemetryMetrics::resolvedSignal($log))->avg(), 2)
                         : 'N/A',
                     $scanTelemetry->isNotEmpty() ? round((float) $scanTelemetry->avg('moisture_index'), 4) : 'N/A',
                 ]);
             }
 
             fclose($file);
-        }, 200, [
+        }, $filename, [
             'Content-Type' => 'text/csv',
-            'Content-Disposition' => 'attachment; filename="'.$filename.'"',
         ]);
     }
 
     public function render(): View
     {
         $scans = $this->scans();
-        $telemetry = TelemetryLog::query()
-            ->whereIn('satellite_scan_id', $scans->pluck('id'))
-            ->latest('recorded_at')
-            ->get();
-        $telemetryByScan = $telemetry->groupBy('satellite_scan_id');
+        $telemetryByScan = $this->telemetryByScan($scans);
 
         $mapData = [
             'scans' => $scans->map(function (SatelliteScan $scan) use ($telemetryByScan): array {
@@ -146,33 +147,84 @@ final class InteractiveMap extends Component
                     'source' => data_get($metrics, 'source'),
                 ];
             })->values()->all(),
-            'radar' => $this->buildRadarData($telemetry),
+            'radar' => $this->buildRadarData($telemetryByScan->flatten(1)),
         ];
 
         return view('livewire.interactive-map', [
             'mapData' => $mapData,
-            'regions' => SatelliteScan::query()
-                ->distinct()
-                ->orderBy('region_name')
-                ->pluck('region_name'),
+            'regions' => $this->regionOptions(),
             'visibleScanCount' => $scans->count(),
         ]);
+    }
+
+    /**
+     * @return SupportCollection<int, string>
+     */
+    private function regionOptions(): SupportCollection
+    {
+        $key = 'interactive-map:regions';
+        $regions = Cache::remember(
+            $key,
+            now()->addMinutes(5),
+            fn (): array => $this->regionNames(),
+        );
+
+        // Cache is configured with serializable_classes=false, so only store
+        // scalar arrays. Recover gracefully from any legacy object payloads.
+        if (! is_array($regions)) {
+            Cache::forget($key);
+            $regions = $this->regionNames();
+        }
+
+        return collect($regions)
+            ->map(fn (mixed $region): string => (string) $region)
+            ->values();
+    }
+
+    /**
+     * @return array<int, string>
+     */
+    private function regionNames(): array
+    {
+        return SatelliteScan::query()
+            ->distinct()
+            ->orderBy('region_name')
+            ->pluck('region_name')
+            ->all();
     }
 
     private function scans(): Collection
     {
         return SatelliteScan::query()
+            ->select(['id', 'region_name', 'scan_type', 'status', 'latitude', 'longitude', 'metrics', 'scanned_at'])
             ->when($this->region !== 'all', fn ($query) => $query->where('region_name', $this->region))
             ->latest('scanned_at')
             ->get();
     }
 
+    /**
+     * @return SupportCollection<int, Collection<int, TelemetryLog>>
+     */
+    private function telemetryByScan(Collection $scans): SupportCollection
+    {
+        $scanIds = $scans->pluck('id');
+
+        if ($scanIds->isEmpty()) {
+            return collect();
+        }
+
+        return TelemetryLog::query()
+            ->select(['id', 'satellite_scan_id', 'signal_intensity', 'moisture_index', 'recorded_at', 'metrics'])
+            ->whereIn('satellite_scan_id', $scanIds)
+            ->latest('recorded_at')
+            ->get()
+            ->groupBy('satellite_scan_id');
+    }
+
     private function dispatchMapUpdate(): void
     {
         $scans = $this->scans();
-        $telemetry = TelemetryLog::query()
-            ->whereIn('satellite_scan_id', $scans->pluck('id'))
-            ->get();
+        $telemetry = $this->telemetryByScan($scans)->flatten(1);
 
         $this->dispatch(
             'interactive-map-updated',
@@ -184,9 +236,15 @@ final class InteractiveMap extends Component
         );
     }
 
-    private function buildRadarData(Collection $telemetry): array
+    /**
+     * @param  iterable<int, TelemetryLog>  $telemetry
+     * @return array{labels: array<int, string>, signal_intensity: array<int, float>, moisture_index: array<int, float>}
+     */
+    private function buildRadarData(iterable $telemetry): array
     {
-        $dailyTelemetry = $telemetry
+        $collection = $telemetry instanceof SupportCollection ? $telemetry : collect($telemetry);
+
+        $dailyTelemetry = $collection
             ->groupBy(fn (TelemetryLog $log): string => $log->recorded_at->toDateString())
             ->sortKeys()
             ->take(-7);
@@ -196,16 +254,20 @@ final class InteractiveMap extends Component
                 fn (string $date): string => Carbon::parse($date)->format('M d'),
             )->values()->all(),
             'signal_intensity' => $dailyTelemetry->map(
-                fn (Collection $dayLogs): float => round((float) $dayLogs
-                    ->map(fn (TelemetryLog $log): float => $this->resolvedSignal($log))
+                fn (SupportCollection $dayLogs): float => round((float) $dayLogs
+                    ->map(fn (TelemetryLog $log): float => TelemetryMetrics::resolvedSignal($log))
                     ->avg(), 1),
             )->values()->all(),
             'moisture_index' => $dailyTelemetry->map(
-                fn (Collection $dayLogs): float => round((float) $dayLogs->avg('moisture_index') * 100, 1),
+                fn (SupportCollection $dayLogs): float => round((float) $dayLogs->avg('moisture_index') * 100, 1),
             )->values()->all(),
         ];
     }
 
+    /**
+     * @param  Collection<int, TelemetryLog>  $telemetry
+     * @return array<string, mixed>
+     */
     private function mergedScanMetrics(SatelliteScan $scan, Collection $telemetry): array
     {
         $metrics = is_array($scan->metrics) ? $scan->metrics : [];
@@ -222,7 +284,7 @@ final class InteractiveMap extends Component
         }
 
         if ($latest !== null) {
-            $metrics['signal_intensity_db'] = $this->resolvedSignal($latest);
+            $metrics['signal_intensity_db'] = TelemetryMetrics::resolvedSignal($latest);
             $metrics['source'] = data_get($latest->metrics, 'source')
                 ?? data_get($metrics, 'source');
         }
@@ -231,49 +293,12 @@ final class InteractiveMap extends Component
             unset($metrics['signal_intensity_db']);
         }
 
-        $derived = $this->deriveLayerMetrics($telemetry);
-
-        foreach ($derived as $key => $value) {
+        foreach (TelemetryMetrics::deriveLayerMetrics($telemetry) as $key => $value) {
             if (! array_key_exists($key, $metrics) || $metrics[$key] === null) {
                 $metrics[$key] = $value;
             }
         }
 
         return $metrics;
-    }
-
-    /**
-     * @return array{flood_area: float, vegetation_loss: float, soil_saturation: float}
-     */
-    private function deriveLayerMetrics(Collection $telemetry): array
-    {
-        $moistureValues = $telemetry->pluck('moisture_index')
-            ->filter(fn (mixed $value): bool => is_numeric($value))
-            ->map(fn (mixed $value): float => (float) $value);
-        $precipitationValues = $telemetry
-            ->map(fn (TelemetryLog $log): mixed => data_get($log->metrics, 'precipitation_mm'))
-            ->filter(fn (mixed $value): bool => is_numeric($value))
-            ->map(fn (mixed $value): float => (float) $value);
-        $temperatureValues = $telemetry
-            ->map(fn (TelemetryLog $log): mixed => data_get($log->metrics, 'temperature_c'))
-            ->filter(fn (mixed $value): bool => is_numeric($value))
-            ->map(fn (mixed $value): float => (float) $value);
-        $avgMoisture = $moistureValues->isNotEmpty() ? (float) $moistureValues->avg() : 0.0;
-        $avgPrecip = $precipitationValues->isNotEmpty() ? (float) $precipitationValues->avg() : 0.0;
-        $maxPrecip = $precipitationValues->isNotEmpty() ? (float) $precipitationValues->max() : 0.0;
-        $avgTemp = $temperatureValues->isNotEmpty() ? (float) $temperatureValues->avg() : 0.0;
-
-        return [
-            'flood_area' => round(max(0, ($avgMoisture * 420) + ($maxPrecip * 18.5)), 1),
-            'vegetation_loss' => round(max(0, min(100, (1 - $avgMoisture) * 35 + max(0, ($avgTemp - 20) * 1.4))), 1),
-            'soil_saturation' => round(min(100, $avgMoisture * 100), 1),
-        ];
-    }
-
-    private function resolvedSignal(TelemetryLog $log): float
-    {
-        return (float) $log->signal_intensity !== 88.5
-            ? (float) $log->signal_intensity
-            : round(82.0 + (max(0.0, min(1.0, (float) $log->moisture_index)) * 9.5), 1);
     }
 }

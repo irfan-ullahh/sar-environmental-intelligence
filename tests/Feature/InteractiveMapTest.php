@@ -40,6 +40,15 @@ final class InteractiveMapTest extends TestCase
             ->assertSee('Interactive Map');
     }
 
+    public function test_interactive_map_escapes_the_region_query_parameter(): void
+    {
+        $payload = "');alert(1);//";
+
+        $this->get(route('map.index', ['region' => $payload]))
+            ->assertOk()
+            ->assertDontSee($payload, false);
+    }
+
     public function test_interactive_map_downloads_a_csv_report_for_current_scans(): void
     {
         $scan = SatelliteScan::factory()->create([

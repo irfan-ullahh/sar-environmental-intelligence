@@ -2,15 +2,9 @@
 
 **Elite Vision** is a real-time satellite telemetry and environmental monitoring platform built for the **NASA Space Apps Challenge**. It combines **NISAR L-Band Synthetic Aperture Radar (SAR)** mission parameters with live **NASA POWER API** meteorological and soil telemetry (`T2M`, `PRECTOTCORR`, `GWETTOP`, `RH2M`) to detect flood inundation, vegetation cover changes, and soil saturation across global regions.
 
-# Elite Vision — L-Band SAR & NASA POWER Environmental Intelligence Platform
+**Live video demo:** [Watch on YouTube (5-minute walkthrough)](https://youtu.be/5Fbz8SBzqU4)
 
-**Elite Vision** is a real-time satellite telemetry and environmental monitoring platform built for the **NASA Space Apps Challenge**. It combines **NISAR L-Band Synthetic Aperture Radar (SAR)** mission parameters with live **NASA POWER API** meteorological and soil telemetry (`T2M`, `PRECTOTCORR`, `GWETTOP`, `RH2M`) to detect flood inundation, vegetation cover changes, and soil saturation across global regions.
-
-**Live Video Demo:** [Watch on YouTube (5-Minute Walkthrough)](https://youtu.be/5Fbz8SBzqU4)
-
-## Platform Preview
-
-## Platform Preview
+## Platform preview
 
 ### Executive Telemetry Dashboard
 ![Elite Vision Dashboard](docs/dashboard.png)
@@ -45,6 +39,17 @@ git clone https://github.com/irfan-ullahh/nasa-app-challange.git
 cd nasa-app-challange
 composer install && npm install
 cp .env.example .env && php artisan key:generate
-# Add your MAPBOX_TOKEN in .env
+# Add your Mapbox public token in .env
+# VITE_MAPBOX_TOKEN=pk.xxxxxxxxxxxxxxxxxxxxxxxx
 php artisan migrate --seed
 npm run build && php artisan serve
+```
+
+> The app runs without a Mapbox token; map panels are disabled with a console notice until `VITE_MAPBOX_TOKEN` is set.
+
+## Quality checks
+```bash
+php artisan test
+vendor/bin/pint
+npm run build
+```

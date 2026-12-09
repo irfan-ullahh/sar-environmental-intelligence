@@ -6,8 +6,10 @@ namespace App\Livewire;
 
 use App\Models\SatelliteScan;
 use App\Models\TelemetryLog;
+use App\Support\TelemetryMetrics;
 use Illuminate\Contracts\View\View;
 use Illuminate\Database\Eloquent\Collection;
+use Illuminate\Support\Collection as SupportCollection;
 use Livewire\Attributes\Layout;
 use Livewire\Attributes\Title;
 use Livewire\Attributes\Url;
@@ -31,17 +33,18 @@ final class NisarFeed extends Component
     public function render(): View
     {
         $scans = $this->scans();
-        $telemetryLogs = TelemetryLog::query()
-            ->whereIn('satellite_scan_id', $scans->pluck('id'))
-            ->latest('recorded_at')
-            ->get();
+        $telemetryLogs = $this->telemetryLogs($scans);
+        $latestTelemetryByScan = $telemetryLogs
+            ->sortByDesc('recorded_at')
+            ->groupBy('satellite_scan_id')
+            ->map(fn (SupportCollection $logs): TelemetryLog => $logs->first());
 
-        $signalByScanId = $this->signalByScanId($scans, $telemetryLogs);
-        $latestTelemetry = $telemetryLogs->first();
+        $signalByScanId = $this->signalByScanId($scans, $latestTelemetryByScan);
+        $latestTelemetry = $telemetryLogs->sortByDesc('recorded_at')->first();
 
         return view('livewire.nisar-feed', [
             'orbitalPasses' => $this->orbitalPasses($scans, $signalByScanId),
-            'downlinkStatuses' => $this->downlinkStatuses($scans, $telemetryLogs, $signalByScanId),
+            'downlinkStatuses' => $this->downlinkStatuses($scans, $latestTelemetryByScan, $signalByScanId),
             'radarParameters' => $this->radarParameters($scans, $signalByScanId),
             'telemetryPayload' => $this->telemetryPayload($telemetryLogs),
             'metrics' => [
@@ -69,6 +72,7 @@ final class NisarFeed extends Component
         };
 
         $scans = SatelliteScan::query()
+            ->select(['id', 'region_name', 'scan_type', 'status', 'latitude', 'scanned_at', 'metrics'])
             ->when(
                 strtolower(trim($this->window)) !== 'all',
                 fn ($query) => $query->where('scanned_at', '>=', now()->subHours($hours)),
@@ -85,6 +89,7 @@ final class NisarFeed extends Component
         }
 
         return SatelliteScan::query()
+            ->select(['id', 'region_name', 'scan_type', 'status', 'latitude', 'scanned_at', 'metrics'])
             ->where('scanned_at', '>=', now()->subDays(365))
             ->when(
                 $status !== 'all',
@@ -95,35 +100,61 @@ final class NisarFeed extends Component
     }
 
     /**
+     * @return Collection<int, TelemetryLog>
+     */
+    private function telemetryLogs(Collection $scans): Collection
+    {
+        $scanIds = $scans->pluck('id');
+
+        if ($scanIds->isEmpty()) {
+            return new Collection;
+        }
+
+        return TelemetryLog::query()
+            ->select(['id', 'satellite_scan_id', 'signal_intensity', 'moisture_index', 'recorded_at', 'metrics'])
+            ->whereIn('satellite_scan_id', $scanIds)
+            ->latest('recorded_at')
+            ->get();
+    }
+
+    /**
+     * @param  SupportCollection<int, TelemetryLog>  $latestTelemetryByScan
      * @return array<int, float>
      */
-    private function signalByScanId(Collection $scans, Collection $telemetryLogs): array
+    private function signalByScanId(Collection $scans, SupportCollection $latestTelemetryByScan): array
     {
         return $scans->mapWithKeys(
             fn (SatelliteScan $scan): array => [
-                $scan->id => $this->resolvedSignalIntensity($scan, $telemetryLogs),
+                $scan->id => $this->resolvedSignalIntensity($scan, $latestTelemetryByScan->get($scan->id)),
             ],
         )->all();
     }
 
+    /**
+     * @param  array<int, float>  $signalByScanId
+     * @return array<int, array<string, string>>
+     */
     private function orbitalPasses(Collection $scans, array $signalByScanId): array
     {
-        return $scans->map(function (SatelliteScan $scan) use ($signalByScanId): array {
-            return [
-                'satellite' => sprintf('NISAR-%02d', $scan->id),
-                'region' => $scan->region_name,
-                'pass_time' => $scan->scanned_at->format('M d, H:i'),
-                'coverage' => ucwords(str_replace('_', ' ', $scan->scan_type)),
-                'status' => $scan->status,
-                'signal' => sprintf('%.1f dB', $signalByScanId[$scan->id]),
-            ];
-        })->values()->all();
+        return $scans->map(fn (SatelliteScan $scan): array => [
+            'satellite' => sprintf('NISAR-%02d', $scan->id),
+            'region' => $scan->region_name,
+            'pass_time' => $scan->scanned_at?->format('M d, H:i') ?? 'N/A',
+            'coverage' => ucwords(str_replace('_', ' ', $scan->scan_type)),
+            'status' => $scan->status,
+            'signal' => sprintf('%.1f dB', $signalByScanId[$scan->id] ?? 0.0),
+        ])->values()->all();
     }
 
-    private function downlinkStatuses(Collection $scans, Collection $telemetryLogs, array $signalByScanId): array
+    /**
+     * @param  SupportCollection<int, TelemetryLog>  $latestTelemetryByScan
+     * @param  array<int, float>  $signalByScanId
+     * @return array<int, array<string, string>>
+     */
+    private function downlinkStatuses(Collection $scans, SupportCollection $latestTelemetryByScan, array $signalByScanId): array
     {
-        return $scans->map(function (SatelliteScan $scan) use ($telemetryLogs, $signalByScanId): array {
-            $telemetry = $telemetryLogs->firstWhere('satellite_scan_id', $scan->id);
+        return $scans->map(function (SatelliteScan $scan) use ($latestTelemetryByScan, $signalByScanId): array {
+            $telemetry = $latestTelemetryByScan->get($scan->id);
             $status = match ($scan->status) {
                 'alert' => 'Degraded',
                 'monitoring' => 'Standby',
@@ -134,17 +165,20 @@ final class NisarFeed extends Component
                 'station' => $scan->region_name.' Ground Station',
                 'status' => $status,
                 'last_contact' => $telemetry?->recorded_at?->diffForHumans() ?? 'Awaiting data',
-                'signal' => sprintf('%.1f dB', $signalByScanId[$scan->id]),
+                'signal' => sprintf('%.1f dB', $signalByScanId[$scan->id] ?? 0.0),
             ];
         })->values()->all();
     }
 
+    /**
+     * @param  array<int, float>  $signalByScanId
+     * @return array<int, array<string, string>>
+     */
     private function radarParameters(Collection $scans, array $signalByScanId): array
     {
         return $scans->map(function (SatelliteScan $scan) use ($signalByScanId): array {
-            $metrics = $scan->metrics;
-            $resolution = (float) (data_get($metrics, 'resolution_m')
-                ?? $this->defaultResolution($scan));
+            $metrics = is_array($scan->metrics) ? $scan->metrics : [];
+            $resolution = (float) (data_get($metrics, 'resolution_m') ?? $this->defaultResolution($scan));
 
             return [
                 'region' => $scan->region_name,
@@ -155,17 +189,9 @@ final class NisarFeed extends Component
                     default => 'HH / HV',
                 },
                 'resolution' => sprintf('%.1f m', $resolution),
-                'incidence_angle' => sprintf(
-                    '%.1f°',
-                    (float) (data_get($metrics, 'incidence_angle')
-                        ?? $this->defaultIncidenceAngle($scan)),
-                ),
-                'swath_width' => sprintf(
-                    '%.0f km',
-                    (float) (data_get($metrics, 'swath_width_km')
-                        ?? $this->defaultSwathWidth($resolution)),
-                ),
-                'signal' => sprintf('%.1f dB', $signalByScanId[$scan->id]),
+                'incidence_angle' => sprintf('%.1f°', (float) (data_get($metrics, 'incidence_angle') ?? $this->defaultIncidenceAngle($scan))),
+                'swath_width' => sprintf('%.0f km', (float) (data_get($metrics, 'swath_width_km') ?? $this->defaultSwathWidth($resolution))),
+                'signal' => sprintf('%.1f dB', $signalByScanId[$scan->id] ?? 0.0),
             ];
         })->values()->all();
     }
@@ -199,13 +225,9 @@ final class NisarFeed extends Component
         };
     }
 
-    private function resolvedSignalIntensity(SatelliteScan $scan, Collection $telemetryLogs): float
+    private function resolvedSignalIntensity(SatelliteScan $scan, ?TelemetryLog $telemetry): float
     {
-        $metrics = $scan->metrics;
-        $telemetry = $telemetryLogs
-            ->where('satellite_scan_id', $scan->id)
-            ->first(fn (TelemetryLog $log): bool => $log->signal_intensity !== null
-                || $log->moisture_index !== null);
+        $metrics = is_array($scan->metrics) ? $scan->metrics : [];
         $moistureIndex = (float) (data_get($metrics, 'moisture_index')
             ?? $telemetry?->moisture_index
             ?? 0.0);
@@ -221,17 +243,21 @@ final class NisarFeed extends Component
             return (float) $telemetrySignal;
         }
 
-        return round(82.0 + (max(0.0, min(1.0, $moistureIndex)) * 9.5), 1);
+        return TelemetryMetrics::signal(88.5, $moistureIndex);
     }
 
+    /**
+     * @param  Collection<int, TelemetryLog>  $telemetryLogs
+     * @return array{labels: array<int, string>, signal_intensity: array<int, float>, moisture_index: array<int, float>}
+     */
     private function telemetryPayload(Collection $telemetryLogs): array
     {
         $logs = $telemetryLogs->sortBy('recorded_at')->values();
 
         return [
             'labels' => $logs->map(fn (TelemetryLog $log): string => $log->recorded_at->format('H:i'))->all(),
-            'signal_intensity' => $logs->map(fn (TelemetryLog $log): float => $log->signal_intensity)->all(),
-            'moisture_index' => $logs->map(fn (TelemetryLog $log): float => round($log->moisture_index * 100, 2))->all(),
+            'signal_intensity' => $logs->map(fn (TelemetryLog $log): float => (float) $log->signal_intensity)->all(),
+            'moisture_index' => $logs->map(fn (TelemetryLog $log): float => round((float) $log->moisture_index * 100, 2))->all(),
         ];
     }
 }

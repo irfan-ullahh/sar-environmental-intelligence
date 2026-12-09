@@ -74,7 +74,7 @@
                     <h3 class="text-2xl font-bold text-(--text-primary) mt-1">{{ number_format($dashboardMetrics['global_alerts']) }}</h3>
                 </div>
                 <div class="w-20 h-8 flex justify-end items-center gap-2">
-                    <div class="text-red-500 mb-2">
+                    <div class="text-(--error) mb-2">
                         <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                             <path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z"/><path d="M12 9v4"/><path d="M12 17h.01"/>
                         </svg>
@@ -98,7 +98,7 @@
                     <p class="text-[11px] font-medium text-(--text-secondary)">System Uptime</p>
                     <h3 class="text-2xl font-bold text-(--text-primary) mt-1">{{ $dashboardMetrics['system_uptime'] }}%</h3>
                 </div>
-                <div class="w-16 h-8 flex items-center"><div class="w-full h-0.5 bg-[#06b6d4] shadow-[0_0_8px_#06b6d4]"></div></div>
+                <div class="w-16 h-8 flex items-center"><div class="w-full h-0.5 bg-(--accent) shadow-[0_0_10px_var(--accent)]"></div></div>
             </div>
         </div>
     </div>
@@ -149,9 +149,9 @@
                 <span class="text-[10px] text-(--text-secondary)">Last 30 days</span>
             </div>
             <div class="flex flex-wrap gap-x-4 gap-y-1 text-[10px] mb-2">
-                <div class="flex items-center gap-1"><div class="w-2 h-2 rounded-full bg-[#06b6d4]"></div> Signal Intensity</div>
-                <div class="flex items-center gap-1"><div class="w-2 h-2 rounded-full bg-[#10b981]"></div> Moisture Index</div>
-                <div class="flex items-center gap-1"><div class="w-2 h-2 rounded-full bg-[#8b5cf6]"></div> Critical Threshold</div>
+                <div class="flex items-center gap-1"><div class="w-2 h-2 rounded-full bg-(--accent)"></div> Signal Intensity</div>
+                <div class="flex items-center gap-1"><div class="w-2 h-2 rounded-full bg-(--success)"></div> Moisture Index</div>
+                <div class="flex items-center gap-1"><div class="w-2 h-2 rounded-full bg-(--warning)"></div> Critical Threshold</div>
             </div>
             <div class="flex-1 relative w-full min-h-[200px]"><canvas id="globalMetricsChart" wire:ignore></canvas></div>
         </div>
@@ -173,7 +173,7 @@
                 @endforeach
             </div>
             <div class="absolute right-1 top-12 bottom-6 w-0.5 bg-(--border-color) rounded-full">
-                <div class="absolute top-0 left-0 w-full h-1/2 bg-linear-to-b from-[#06b6d4] to-transparent rounded-full shadow-[0_0_8px_#06b6d4]"></div>
+                <div class="absolute top-0 left-0 w-full h-1/2 bg-linear-to-b from-(--accent) to-transparent rounded-full shadow-[0_0_10px_var(--accent)]"></div>
             </div>
         </div>
 
@@ -182,7 +182,7 @@
             <div class="grid grid-cols-2 gap-x-4 gap-y-3">
                 @foreach ($telemetryRows as $telemetry)
                     <div class="flex items-start gap-2 text-[10px]">
-                        <div class="mt-0.5 w-3.5 h-3.5 rounded-full bg-[#10b981]/20 flex items-center justify-center text-[#10b981] shrink-0">
+                        <div class="mt-0.5 w-3.5 h-3.5 rounded-full bg-(--success)/20 flex items-center justify-center text-(--success) shrink-0">
                             <svg width="8" height="8" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>
                         </div>
                         <div>
@@ -193,7 +193,7 @@
                 @endforeach
             </div>
             <div class="absolute right-1 top-12 bottom-6 w-0.5 bg-(--border-color) rounded-full">
-                <div class="absolute top-0 left-0 w-full h-1/2 bg-linear-to-b from-white to-transparent rounded-full shadow-[0_0_8px_#fff]"></div>
+                <div class="absolute top-0 left-0 w-full h-1/2 bg-linear-to-b from-white to-transparent rounded-full shadow-[0_0_10px_var(--text-primary)]"></div>
             </div>
         </div>
     </div>

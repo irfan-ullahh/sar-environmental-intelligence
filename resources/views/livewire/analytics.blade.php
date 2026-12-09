@@ -36,16 +36,16 @@
                         <p class="text-[10px] text-(--text-secondary)">Active Alerts</p>
                     </div>
                     <div class="flex items-end justify-between">
-                        <p class="text-red-500 font-semibold text-xl tracking-tight">
+                        <p class="text-(--error) font-semibold text-xl tracking-tight">
                             {{ number_format($metrics['active_alerts']) }} critical</p>
                         <div
-                            class="w-8 h-8 rounded-full bg-red-500/10 flex items-center justify-center text-red-500 relative">
+                            class="w-8 h-8 rounded-full bg-(--error-bg) flex items-center justify-center text-(--error) relative">
                             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor"
                                 stroke-width="2" aria-hidden="true">
                                 <circle cx="12" cy="12" r="10" />
                                 <path d="M12 8v4M12 16h.01" />
                             </svg>
-                            <div class="absolute inset-0 rounded-full border border-red-500/30 animate-ping"></div>
+                            <div class="absolute inset-0 rounded-full border border-(--error) animate-ping"></div>
                         </div>
                     </div>
                 </div>
@@ -79,13 +79,13 @@
                     <h3 class="text-(--text-primary) text-sm font-medium">Historical Metrics</h3>
                     <div class="flex flex-wrap gap-x-4 gap-y-1 text-[10px]">
                         <div class="flex items-center gap-1">
-                            <div class="w-2 h-2 rounded-full bg-[#06b6d4]"></div> Flood Area
+                            <div class="w-2 h-2 rounded-full bg-(--accent)"></div> Flood Area
                         </div>
                         <div class="flex items-center gap-1">
-                            <div class="w-2 h-2 rounded-full bg-[#10b981]"></div> Vegetation Loss
+                            <div class="w-2 h-2 rounded-full bg-(--success)"></div> Vegetation Loss
                         </div>
                         <div class="flex items-center gap-1">
-                            <div class="w-2 h-2 rounded-full bg-[#8b5cf6]"></div> Soil Saturation
+                            <div class="w-2 h-2 rounded-full bg-(--warning)"></div> Soil Saturation
                         </div>
                     </div>
                 </div>
@@ -116,7 +116,7 @@
                                 <tr>
                                     <td>{{ $row['region'] }}</td>
                                     <td>{{ number_format($row['scans']) }}</td>
-                                    <td class="{{ $row['alerts'] > 0 ? 'text-red-500' : '' }}">
+                                    <td class="{{ $row['alerts'] > 0 ? 'text-(--error)' : '' }}">
                                         {{ number_format($row['alerts']) }}</td>
                                     <td>{{ number_format($row['data_processed'], 1) }} TB</td>
                                 </tr>
@@ -165,11 +165,11 @@
                     @forelse ($comparisonRows as $row)
                         @php($width = $metrics['active_alerts'] > 0 ? min(100, max(8, ($row['alerts'] / $metrics['active_alerts']) * 100)) : 8)
                         <div class="flex items-center gap-3">
-                            <div class="w-2 h-2 rounded-full bg-[#06b6d4] shrink-0"></div>
+                            <div class="w-2 h-2 rounded-full bg-(--accent) shrink-0"></div>
                             <span
                                 class="text-[10px] text-(--text-secondary) flex-1 truncate">{{ $row['region'] }}</span>
                             <div class="w-16 h-1.5 bg-(--border-color) rounded-full overflow-hidden">
-                                <div class="h-full bg-[#ef4444]" style="width: {{ $width }}%"></div>
+                                <div class="h-full bg-(--error)" style="width: {{ $width }}%"></div>
                             </div>
                         </div>
                     @empty

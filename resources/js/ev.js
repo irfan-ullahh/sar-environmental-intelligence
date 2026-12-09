@@ -1,7 +1,10 @@
 import { Chart, registerables } from 'chart.js';
-import mapboxgl from 'mapbox-gl';
 
 Chart.register(...registerables);
+
+// Mapbox is large (~1.6 MB) and only used by the map views, so it is loaded
+// asynchronously the first time a map container appears on the page.
+let mapboxgl = null;
 
 /* ==========================================================================
    main.js — Elite Vision shared runtime
@@ -19,6 +22,18 @@ Chart.register(...registerables);
     const $ = (sel, scope = document) => scope.querySelector(sel);
     const $$ = (sel, scope = document) => Array.from(scope.querySelectorAll(sel));
     const DESKTOP = window.matchMedia('(min-width: 768px)');
+    let sidebarGlobalsBound = false;
+
+    /** Close the mobile drawer using the current DOM (safe after wire:navigate). */
+    function closeMobileDrawer() {
+        const nav = $('#navigation');
+        const backdrop = $('#nav-backdrop');
+        const openBtn = $('#openNavigation');
+        if (nav) nav.classList.remove('nav-open');
+        if (backdrop) backdrop.classList.remove('show');
+        document.body.style.overflow = '';
+        if (openBtn) openBtn.setAttribute('aria-expanded', 'false');
+    }
 
     const store = {
         get(k) { try { return localStorage.getItem(k); } catch { return null; } },
@@ -38,6 +53,7 @@ Chart.register(...registerables);
             const changed = dark !== root.classList.contains('dark');
 
             root.classList.toggle('dark', dark);
+            root.dataset.theme = dark ? 'dark' : 'light';
             root.style.colorScheme = dark ? 'dark' : 'light';
             if (persist) store.set('theme', next);
             $$('#theme-toggle').forEach(b => b.setAttribute('aria-pressed', String(dark)));
@@ -82,7 +98,6 @@ Chart.register(...registerables);
         const backdrop = $('#nav-backdrop');
         if (!nav || nav.dataset.evInitialized === 'true') return;
         nav.dataset.evInitialized = 'true';
-
         /* ── dropdowns ── */
         const dropdowns = $$('.sidebar-dropdown');
 
@@ -127,19 +142,19 @@ Chart.register(...registerables);
             document.body.style.overflow = 'hidden';
             openBtn && openBtn.setAttribute('aria-expanded', 'true');
         };
-        const closeDrawer = () => {
-            nav.classList.remove('nav-open');
-            backdrop && backdrop.classList.remove('show');
-            document.body.style.overflow = '';
-            openBtn && openBtn.setAttribute('aria-expanded', 'false');
-        };
 
         openBtn && openBtn.addEventListener('click', openDrawer);
-        closeBtn && closeBtn.addEventListener('click', closeDrawer);
-        backdrop && backdrop.addEventListener('click', closeDrawer);
-        document.addEventListener('keydown', e => { if (e.key === 'Escape') closeDrawer(); });
-        $$('a[href]', nav).forEach(a => a.addEventListener('click', () => { if (!DESKTOP.matches) closeDrawer(); }));
-        DESKTOP.addEventListener('change', e => { if (e.matches) closeDrawer(); });
+        closeBtn && closeBtn.addEventListener('click', closeMobileDrawer);
+        backdrop && backdrop.addEventListener('click', closeMobileDrawer);
+        $$('a[href]', nav).forEach(a => a.addEventListener('click', () => { if (!DESKTOP.matches) closeMobileDrawer(); }));
+
+        // Bind document-level handlers once so repeated wire:navigate boots
+        // don't stack listeners. They operate on the current DOM each call.
+        if (!sidebarGlobalsBound) {
+            sidebarGlobalsBound = true;
+            document.addEventListener('keydown', e => { if (e.key === 'Escape') closeMobileDrawer(); });
+            DESKTOP.addEventListener('change', e => { if (e.matches) closeMobileDrawer(); });
+        }
     }
 
     /* ====================================================================
@@ -250,8 +265,8 @@ Chart.register(...registerables);
 
     /** Neon colours vanish on the light basemap, so layers read their colours from here. */
     const mapPalette = () => theme.current === 'dark'
-        ? { glow: '#00ffff', line: '#ffffff', hot: '#ff8800', hotCore: '#ffff00', fill: 0.15, glowOpacity: 0.7 }
-        : { glow: '#0891b2', line: '#0e7490', hot: '#ea580c', hotCore: '#b45309', fill: 0.25, glowOpacity: 0.45 };
+        ? { glow: '#73aef3', line: '#eef4fb', hot: '#e45a65', hotCore: '#ffd2d6', fill: 0.18, glowOpacity: 0.55 }
+        : { glow: '#1f5f9f', line: '#184d82', hot: '#d64550', hotCore: '#f08a92', fill: 0.22, glowOpacity: 0.35 };
 
     const maps = {
         palette: mapPalette,
@@ -279,6 +294,19 @@ Chart.register(...registerables);
                 return null;
             }
 
+            // Defer the heavy library until a map actually exists on the page.
+            import('mapbox-gl')
+                .then(module => {
+                    if (!el.isConnected) return;
+                    mapboxgl = module.default;
+                    this.mount(el, { center, zoom, interactive, setupLayers });
+                })
+                .catch(error => console.warn('[EV] Mapbox failed to load.', error));
+
+            return null;
+        },
+
+        mount(el, { center, zoom, interactive, setupLayers }) {
             let map;
             try {
                 mapboxgl.accessToken = MAPBOX_TOKEN;
@@ -399,19 +427,19 @@ Chart.register(...registerables);
 
             this.removeMarkers();
             const colors = {
-                flood_mapping: '#06b6d4',
-                vegetation_changing: '#10b981',
-                soil_moisture: '#8b5cf6',
+                flood_mapping: '#4d93e6',
+                vegetation_changing: '#2da66a',
+                soil_moisture: '#d97706',
             };
 
             scans.forEach(scan => {
                 const markerElement = document.createElement('button');
                 markerElement.type = 'button';
-                markerElement.className = 'cursor-pointer rounded-full border-2 border-[#0b0f19] shadow-sm';
+                markerElement.className = 'cursor-pointer rounded-full border-2 border-[var(--bg-primary)] shadow-sm';
                 markerElement.style.width = '12px';
                 markerElement.style.height = '12px';
                 markerElement.style.cursor = 'pointer';
-                markerElement.style.backgroundColor = colors[scan.scan_type] || '#06b6d4';
+                markerElement.style.backgroundColor = colors[scan.scan_type] || '#4d93e6';
                 markerElement.setAttribute('aria-label', `Select ${scan.region_name}`);
                 markerElement.addEventListener('click', event => {
                     event.stopPropagation();
@@ -504,9 +532,9 @@ Chart.register(...registerables);
                 },
             }));
 
-            sparkline('spark1', '#06b6d4', metrics.flood_area, true);
-            sparkline('spark2', '#ef4444', metrics.vegetation_loss);
-            sparkline('spark3', '#10b981', metrics.soil_saturation, true);
+            sparkline('spark1', '#4d93e6', metrics.flood_area, true);
+            sparkline('spark2', '#e45a65', metrics.vegetation_loss);
+            sparkline('spark3', '#2da66a', metrics.soil_saturation, true);
 
             const series = (context, label, data, color) => ({
                 label,
@@ -524,9 +552,9 @@ Chart.register(...registerables);
                 data: {
                     labels: telemetry.labels || [],
                     datasets: [
-                        series(context, 'Signal Intensity', telemetry.signal_intensity || [], '#06b6d4'),
-                        series(context, 'Moisture Index', telemetry.moisture_index || [], '#10b981'),
-                        series(context, 'Critical Threshold', telemetry.critical_threshold || [], '#8b5cf6'),
+                        series(context, 'Signal Intensity', telemetry.signal_intensity || [], '#4d93e6'),
+                        series(context, 'Moisture Index', telemetry.moisture_index || [], '#2da66a'),
+                        series(context, 'Critical Threshold', telemetry.critical_threshold || [], '#d97706'),
                     ],
                 },
                 options: {
@@ -598,9 +626,9 @@ Chart.register(...registerables);
                 },
             }));
 
-            spark('sparkline1', 'line', data.flood_area || [], '#06b6d4', { borderWidth: 2, pointRadius: 0, tension: 0.4 });
-            spark('sparkline2', 'line', data.soil_saturation || [], '#10b981', { borderWidth: 2, pointRadius: 0, tension: 0.4 });
-            spark('sparkline3', 'bar', data.region_scans || [], '#8b5cf6', { borderRadius: 2, barThickness: 3 });
+            spark('sparkline1', 'line', data.flood_area || [], '#4d93e6', { borderWidth: 2, pointRadius: 0, tension: 0.4 });
+            spark('sparkline2', 'line', data.soil_saturation || [], '#2da66a', { borderWidth: 2, pointRadius: 0, tension: 0.4 });
+            spark('sparkline3', 'bar', data.region_scans || [], '#d97706', { borderRadius: 2, barThickness: 3 });
 
             const area = (context, label, values, color) => ({
                 label,
@@ -623,9 +651,9 @@ Chart.register(...registerables);
                     data: {
                         labels: data.labels || [],
                         datasets: [
-                            area(context, 'Flood Area', data.flood_area || [], '#06b6d4'),
-                            area(context, 'Vegetation Loss', data.vegetation_loss || [], '#10b981'),
-                            area(context, 'Soil Saturation', data.soil_saturation || [], '#8b5cf6'),
+                            area(context, 'Flood Area', data.flood_area || [], '#4d93e6'),
+                            area(context, 'Vegetation Loss', data.vegetation_loss || [], '#2da66a'),
+                            area(context, 'Soil Saturation', data.soil_saturation || [], '#d97706'),
                         ],
                     },
                     options: {
@@ -643,8 +671,8 @@ Chart.register(...registerables);
                 data: {
                     labels: data.regions || [],
                     datasets: [
-                        { label: 'Alerts', data: data.region_alerts || [], backgroundColor: '#ef4444', borderRadius: 2, barThickness: 6 },
-                        { label: 'Scans', data: data.region_scans || [], backgroundColor: '#06b6d4', borderRadius: 2, barThickness: 6 },
+                        { label: 'Alerts', data: data.region_alerts || [], backgroundColor: '#e45a65', borderRadius: 2, barThickness: 6 },
+                        { label: 'Scans', data: data.region_scans || [], backgroundColor: '#4d93e6', borderRadius: 2, barThickness: 6 },
                     ],
                 },
                 options: {
@@ -661,7 +689,7 @@ Chart.register(...registerables);
                     labels: data.distribution_labels || [],
                     datasets: [{
                         data: data.distribution_values || [],
-                        backgroundColor: ['#06b6d4', '#10b981', '#8b5cf6', palette.isDark ? '#6b7280' : '#9ca3af'],
+                        backgroundColor: ['#4d93e6', '#2da66a', '#d97706', palette.isDark ? '#6b7280' : '#9ca3af'],
                         borderWidth: 0,
                     }],
                 },
@@ -690,7 +718,7 @@ Chart.register(...registerables);
             scans.forEach(scan => {
                 const markerElement = document.createElement('button');
                 markerElement.type = 'button';
-                markerElement.className = 'cursor-pointer rounded-full border-2 border-[#0b0f19] shadow-sm';
+                markerElement.className = 'cursor-pointer rounded-full border-2 border-[var(--bg-primary)] shadow-sm';
                 markerElement.style.width = '12px';
                 markerElement.style.height = '12px';
                 markerElement.style.cursor = 'pointer';
@@ -717,7 +745,7 @@ Chart.register(...registerables);
 
             const chartData = dashboard.parseJson(element.dataset.layerChart, {});
             const scans = dashboard.parseJson(mapElement.dataset.layerScans, []);
-            const markerColor = mapElement.dataset.layerAccent || chartData.accent || '#06b6d4';
+            const markerColor = mapElement.dataset.layerAccent || chartData.accent || '#4d93e6';
 
             this.map = maps.create({
                 container: 'layer-map',
@@ -885,13 +913,14 @@ Chart.register(...registerables);
                 center: [10, 20],
                 zoom: 1.15,
                 setupLayers: map => {
+                    this.map = map;
                     maps.ensureSource(map, 'interactive-flood-source', this.points('flood_mapping'));
                     maps.ensureLayer(map, {
                         id: 'interactive-flood-layer',
                         type: 'circle',
                         source: 'interactive-flood-source',
                         paint: {
-                            'circle-color': ['match', ['get', 'status'], 'alert', '#ef4444', 'monitoring', '#f59e0b', '#06b6d4'],
+                            'circle-color': ['match', ['get', 'status'], 'alert', '#e45a65', 'monitoring', '#f3b34d', '#4d93e6'],
                             'circle-radius': 7,
                             'circle-stroke-color': '#ffffff',
                             'circle-stroke-width': 1,
@@ -904,7 +933,7 @@ Chart.register(...registerables);
                         type: 'circle',
                         source: 'interactive-vegetation-source',
                         paint: {
-                            'circle-color': ['match', ['get', 'status'], 'alert', '#ef4444', '#10b981'],
+                            'circle-color': ['match', ['get', 'status'], 'alert', '#e45a65', '#2da66a'],
                             'circle-radius': 7,
                             'circle-stroke-color': '#ffffff',
                             'circle-stroke-width': 1,
@@ -919,7 +948,7 @@ Chart.register(...registerables);
                         paint: {
                             'circle-color': 'transparent',
                             'circle-radius': 12,
-                            'circle-stroke-color': '#8b5cf6',
+                            'circle-stroke-color': '#d97706',
                             'circle-stroke-width': 2,
                             'circle-stroke-opacity': 0.85,
                         },
@@ -937,15 +966,15 @@ Chart.register(...registerables);
                         {
                             label: 'Signal Intensity',
                             data: this.data.radar.signal_intensity || [],
-                            borderColor: '#06b6d4',
-                            backgroundColor: charts.gradient(context, '#06b6d4', 180, 0.2),
+                            borderColor: '#4d93e6',
+                            backgroundColor: charts.gradient(context, '#4d93e6', 180, 0.2),
                             borderWidth: 2,
                             pointRadius: 2,
                         },
                         {
                             label: 'Moisture Index',
                             data: this.data.radar.moisture_index || [],
-                            borderColor: '#10b981',
+                            borderColor: '#2da66a',
                             backgroundColor: 'transparent',
                             borderWidth: 1.5,
                             pointRadius: 2,

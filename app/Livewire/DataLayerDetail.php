@@ -6,10 +6,12 @@ namespace App\Livewire;
 
 use App\Models\SatelliteScan;
 use App\Models\TelemetryLog;
+use App\Support\TelemetryMetrics;
 use Illuminate\Contracts\View\View;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection as SupportCollection;
+use Illuminate\Support\Facades\Cache;
 use Livewire\Attributes\Layout;
 use Livewire\Attributes\Title;
 use Livewire\Attributes\Url;
@@ -19,6 +21,8 @@ use Livewire\Component;
 #[Title('SAR Data Layer')]
 final class DataLayerDetail extends Component
 {
+    private const ALLOWED_PERIODS = ['7', '30', '90', '365'];
+
     #[Url]
     public string $layer = 'flood-mapping';
 
@@ -40,38 +44,19 @@ final class DataLayerDetail extends Component
     public function render(): View
     {
         $definition = self::layerDefinitions()[$this->layer];
-        $days = in_array($this->period, ['7', '30', '90', '365'], true) ? (int) $this->period : 30;
+        $days = in_array($this->period, self::ALLOWED_PERIODS, true) ? (int) $this->period : 30;
         $scans = $this->scans($definition['scan_type'], $days);
         $telemetryLogs = $this->telemetryLogs($scans, $days);
+        $logsByScan = $telemetryLogs->groupBy('satellite_scan_id');
 
-        $this->backfillDerivedMetrics($scans, $telemetryLogs);
-        $regionalRows = $this->regionalRows($scans, $telemetryLogs, $definition['metric_key']);
+        $regionalRows = $this->regionalRows($scans, $logsByScan, $definition['metric_key']);
         $trendData = $this->trendData($telemetryLogs, $definition['metric_key'], $days);
-        $nasaPower = $scans
-            ->map(fn (SatelliteScan $scan): mixed => data_get($scan->metrics, 'nasa_power'))
-            ->filter(fn (mixed $data): bool => is_array($data))
-            ->sortByDesc('observation_date')
-            ->first();
-        $latestTelemetry = $telemetryLogs->first();
-
-        if ($nasaPower === null && $latestTelemetry !== null) {
-            $nasaPower = [
-                'source' => data_get($latestTelemetry->metrics, 'source'),
-                'observation_date' => $latestTelemetry->recorded_at->toDateString(),
-                'soil_temperature_c' => data_get($latestTelemetry->metrics, 'temperature_c'),
-                'precipitation_mm' => data_get($latestTelemetry->metrics, 'precipitation_mm'),
-                'moisture_index' => $latestTelemetry->moisture_index,
-            ];
-        }
+        $nasaPower = $this->latestNasaPowerSnapshot($scans, $telemetryLogs);
 
         return view('livewire.data-layer-detail', [
             'definition' => $definition,
             'days' => $days,
-            'regions' => SatelliteScan::query()
-                ->where('scan_type', $definition['scan_type'])
-                ->distinct()
-                ->orderBy('region_name')
-                ->pluck('region_name'),
+            'regions' => $this->regionOptions($definition['scan_type']),
             'regionalRows' => $regionalRows,
             'alerts' => $scans->where('status', 'alert')->take(5),
             'metrics' => $this->metrics($scans, $telemetryLogs, $definition['metric_key']),
@@ -82,8 +67,8 @@ final class DataLayerDetail extends Component
                 'metric_label' => $definition['metric_label'],
                 'accent' => $definition['accent'],
             ],
-            'mapScans' => $scans->map(function (SatelliteScan $scan) use ($definition, $telemetryLogs): array {
-                $scanTelemetry = $telemetryLogs->where('satellite_scan_id', $scan->id);
+            'mapScans' => $scans->map(function (SatelliteScan $scan) use ($definition, $logsByScan): array {
+                $scanTelemetry = $logsByScan->get($scan->id, new Collection);
                 $metrics = $this->mergedMetrics($scan, $scanTelemetry);
 
                 return [
@@ -104,12 +89,51 @@ final class DataLayerDetail extends Component
         ]);
     }
 
+    /**
+     * @return SupportCollection<int, string>
+     */
+    private function regionOptions(string $scanType): SupportCollection
+    {
+        $key = "layer-regions:{$scanType}";
+        $regions = Cache::remember(
+            $key,
+            now()->addMinutes(5),
+            fn (): array => $this->regionNames($scanType),
+        );
+
+        // Cache is configured with serializable_classes=false, so only store
+        // scalar arrays. Recover gracefully from any legacy object payloads.
+        if (! is_array($regions)) {
+            Cache::forget($key);
+            $regions = $this->regionNames($scanType);
+        }
+
+        return collect($regions)
+            ->map(fn (mixed $region): string => (string) $region)
+            ->values();
+    }
+
+    /**
+     * @return array<int, string>
+     */
+    private function regionNames(string $scanType): array
+    {
+        return SatelliteScan::query()
+            ->where('scan_type', $scanType)
+            ->distinct()
+            ->orderBy('region_name')
+            ->pluck('region_name')
+            ->all();
+    }
+
     private function scans(string $scanType, int $days): Collection
     {
         $query = SatelliteScan::query()
+            ->select(['id', 'region_name', 'scan_type', 'latitude', 'longitude', 'metrics', 'status', 'scanned_at'])
             ->where('scan_type', $scanType)
             ->withCount('telemetryLogs')
             ->when($this->region !== 'all', fn ($query) => $query->where('region_name', $this->region));
+
         $scans = (clone $query)
             ->where('scanned_at', '>=', now()->subDays($days))
             ->latest('scanned_at')
@@ -124,14 +148,18 @@ final class DataLayerDetail extends Component
 
     private function telemetryLogs(Collection $scans, int $days): Collection
     {
-        $query = TelemetryLog::query()
-            ->whereIn('satellite_scan_id', $scans->pluck('id'))
-            ->where(function ($query): void {
-                $query->whereNotNull('metrics->temperature_c')
-                    ->orWhereNotNull('metrics->precipitation_mm');
-            })
+        $scanIds = $scans->pluck('id');
+
+        if ($scanIds->isEmpty()) {
+            return new Collection;
+        }
+
+        $baseQuery = TelemetryLog::query()
+            ->select(['id', 'satellite_scan_id', 'signal_intensity', 'moisture_index', 'recorded_at', 'metrics'])
+            ->whereIn('satellite_scan_id', $scanIds)
             ->latest('recorded_at');
-        $logs = (clone $query)
+
+        $logs = (clone $baseQuery)
             ->where('recorded_at', '>=', now()->subDays($days))
             ->get();
 
@@ -139,35 +167,45 @@ final class DataLayerDetail extends Component
             return $logs;
         }
 
-        return TelemetryLog::query()
-            ->whereIn('satellite_scan_id', $scans->pluck('id'))
-            ->latest('recorded_at')
-            ->get();
+        return (clone $baseQuery)->get();
     }
 
+    /**
+     * @return array{primary: float, alerts: int, regions: int, signal: float|null, scans: int, acquisitions: int}
+     */
     private function metrics(Collection $scans, Collection $telemetryLogs, string $metricKey): array
     {
+        $logsByScan = $telemetryLogs->groupBy('satellite_scan_id');
+
         return [
-            'primary' => $scans->sum(fn (SatelliteScan $scan): float => (float) data_get($scan->metrics, $metricKey, 0)),
+            'primary' => round($scans->sum(fn (SatelliteScan $scan): float => (float) data_get(
+                $this->mergedMetrics($scan, $logsByScan->get($scan->id, new Collection)),
+                $metricKey,
+                0,
+            )), 1),
             'alerts' => $scans->where('status', 'alert')->count(),
             'regions' => $scans->pluck('region_name')->unique()->count(),
             'signal' => $telemetryLogs->isNotEmpty()
-                ? round((float) $telemetryLogs->map(fn (TelemetryLog $log): float => $this->resolvedSignal($log))->avg(), 1)
+                ? round((float) $telemetryLogs->map(fn (TelemetryLog $log): float => TelemetryMetrics::resolvedSignal($log))->avg(), 1)
                 : null,
             'scans' => $scans->count(),
             'acquisitions' => $scans->sum(fn (SatelliteScan $scan): int => max(1, (int) $scan->telemetry_logs_count)),
         ];
     }
 
-    private function regionalRows(Collection $scans, Collection $telemetryLogs, string $metricKey): array
+    /**
+     * @param  SupportCollection<int, Collection<int, TelemetryLog>>  $logsByScan
+     * @return array<int, array{region: string, acquisitions: int, alerts: int, metric: float, signal: float|null}>
+     */
+    private function regionalRows(Collection $scans, SupportCollection $logsByScan, string $metricKey): array
     {
         return $scans->groupBy('region_name')
-            ->map(function (Collection $regionScans, string $region) use ($telemetryLogs, $metricKey): array {
+            ->map(function (Collection $regionScans, string $region) use ($logsByScan, $metricKey): array {
                 $signals = $regionScans
-                    ->flatMap(fn (SatelliteScan $scan): SupportCollection => $telemetryLogs
-                        ->where('satellite_scan_id', $scan->id)
-                        ->map(fn (TelemetryLog $log): float => $this->resolvedSignal($log)))
-                    ->filter(fn (?float $signal): bool => $signal !== null);
+                    ->flatMap(fn (SatelliteScan $scan): SupportCollection => $logsByScan
+                        ->get($scan->id, new Collection)
+                        ->map(fn (TelemetryLog $log): float => TelemetryMetrics::resolvedSignal($log)))
+                    ->filter(fn (float $signal): bool => $signal > 0);
 
                 return [
                     'region' => $region,
@@ -175,9 +213,13 @@ final class DataLayerDetail extends Component
                         fn (SatelliteScan $scan): int => max(1, (int) $scan->telemetry_logs_count),
                     ),
                     'alerts' => $regionScans->where('status', 'alert')->count(),
-                    'metric' => $regionScans->sum(
-                        fn (SatelliteScan $scan): float => (float) data_get($scan->metrics, $metricKey, 0),
-                    ),
+                    'metric' => round($regionScans->sum(
+                        fn (SatelliteScan $scan): float => (float) data_get(
+                            $this->mergedMetrics($scan, $logsByScan->get($scan->id, new Collection)),
+                            $metricKey,
+                            0,
+                        ),
+                    ), 1),
                     'signal' => $signals->isNotEmpty() ? round((float) $signals->avg(), 1) : null,
                 ];
             })
@@ -202,80 +244,71 @@ final class DataLayerDetail extends Component
                 ->values()
                 ->all(),
             'values' => $dailyLogs
-                ->map(fn (Collection $logs): float => $this->deriveLayerMetrics($logs)[$metricKey])
+                ->map(fn (Collection $logs): float => TelemetryMetrics::deriveLayerMetrics($logs)[$metricKey])
                 ->values()
                 ->all(),
         ];
     }
 
-    private function backfillDerivedMetrics(Collection $scans, Collection $telemetryLogs): void
-    {
-        $logsByScan = $telemetryLogs->groupBy('satellite_scan_id');
-
-        $scans->each(function (SatelliteScan $scan) use ($logsByScan): void {
-            $logs = $logsByScan->get($scan->id, new Collection);
-
-            if ($logs->isEmpty()) {
-                return;
-            }
-
-            $derived = $this->deriveLayerMetrics($logs);
-            $metrics = is_array($scan->metrics) ? $scan->metrics : [];
-            $updated = false;
-
-            foreach (['flood_area', 'vegetation_loss', 'soil_saturation'] as $metricKey) {
-                if (! array_key_exists($metricKey, $metrics) || $metrics[$metricKey] === null) {
-                    $metrics[$metricKey] = $derived[$metricKey];
-                    $updated = true;
-                }
-            }
-
-            if ($updated) {
-                $scan->metrics = $metrics;
-                $scan->saveQuietly();
-            }
-        });
-    }
-
     /**
-     * @return array{flood_area: float, vegetation_loss: float, soil_saturation: float}
+     * @return array<string, mixed>|null
      */
-    private function deriveLayerMetrics(Collection $telemetryLogs): array
+    private function latestNasaPowerSnapshot(Collection $scans, Collection $telemetryLogs): ?array
     {
-        $moistureValues = $telemetryLogs
-            ->pluck('moisture_index')
-            ->filter(fn (mixed $value): bool => is_numeric($value))
-            ->map(fn (mixed $value): float => (float) $value);
-        $precipitationValues = $telemetryLogs
-            ->map(fn (TelemetryLog $log): mixed => data_get($log->metrics, 'precipitation_mm'))
-            ->filter(fn (mixed $value): bool => is_numeric($value))
-            ->map(fn (mixed $value): float => (float) $value);
-        $temperatureValues = $telemetryLogs
-            ->map(fn (TelemetryLog $log): mixed => data_get($log->metrics, 'temperature_c'))
-            ->filter(fn (mixed $value): bool => is_numeric($value))
-            ->map(fn (mixed $value): float => (float) $value);
-        $avgMoisture = $moistureValues->isNotEmpty() ? (float) $moistureValues->avg() : 0.0;
-        $avgPrecip = $precipitationValues->isNotEmpty() ? (float) $precipitationValues->avg() : 0.0;
-        $maxPrecip = $precipitationValues->isNotEmpty() ? (float) $precipitationValues->max() : 0.0;
-        $avgTemp = $temperatureValues->isNotEmpty() ? (float) $temperatureValues->avg() : 0.0;
+        $nasaPower = $scans
+            ->map(fn (SatelliteScan $scan): mixed => data_get($scan->metrics, 'nasa_power'))
+            ->filter(fn (mixed $data): bool => is_array($data))
+            ->sortByDesc(fn (array $data): string => (string) ($data['observation_date'] ?? ''))
+            ->first();
+
+        if (is_array($nasaPower)) {
+            return $nasaPower;
+        }
+
+        $latestTelemetry = $telemetryLogs->first(
+            fn (TelemetryLog $log): bool => data_get($log->metrics, 'source') !== null
+                || is_numeric(data_get($log->metrics, 'temperature_c'))
+                || is_numeric(data_get($log->metrics, 'precipitation_mm')),
+        );
+
+        if ($latestTelemetry === null) {
+            return null;
+        }
 
         return [
-            'flood_area' => round(max(0, ($avgMoisture * 420) + ($maxPrecip * 18.5)), 1),
-            'vegetation_loss' => round(max(0, min(100, (1 - $avgMoisture) * 35 + max(0, ($avgTemp - 20) * 1.4))), 1),
-            'soil_saturation' => round(min(100, $avgMoisture * 100), 1),
+            'source' => data_get($latestTelemetry->metrics, 'source'),
+            'observation_date' => $latestTelemetry->recorded_at?->toDateString(),
+            'soil_temperature_c' => data_get($latestTelemetry->metrics, 'temperature_c'),
+            'precipitation_mm' => data_get($latestTelemetry->metrics, 'precipitation_mm'),
+            'moisture_index' => $latestTelemetry->moisture_index,
         ];
     }
 
+    /**
+     * @param  Collection<int, TelemetryLog>  $telemetry
+     * @return array<string, mixed>
+     */
     private function mergedMetrics(SatelliteScan $scan, Collection $telemetry): array
     {
         $metrics = is_array($scan->metrics) ? $scan->metrics : [];
         $latest = $telemetry->sortByDesc('recorded_at')->first();
 
         if ($latest !== null) {
-            $metrics['signal_intensity_db'] = $this->resolvedSignal($latest);
+            $metrics['signal_intensity_db'] = TelemetryMetrics::resolvedSignal($latest);
             $metrics['moisture_index'] = $latest->moisture_index;
-            $metrics['temperature_c'] = data_get($latest->metrics, 'temperature_c');
-            $metrics['precipitation_mm'] = data_get($latest->metrics, 'precipitation_mm');
+
+            $temperature = data_get($latest->metrics, 'temperature_c');
+
+            if (is_numeric($temperature)) {
+                $metrics['temperature_c'] = (float) $temperature;
+            }
+
+            $precipitation = data_get($latest->metrics, 'precipitation_mm');
+
+            if (is_numeric($precipitation)) {
+                $metrics['precipitation_mm'] = (float) $precipitation;
+            }
+
             $metrics['source'] = data_get($latest->metrics, 'source') ?? data_get($metrics, 'source');
         }
 
@@ -283,7 +316,7 @@ final class DataLayerDetail extends Component
             unset($metrics['signal_intensity_db']);
         }
 
-        foreach ($this->deriveLayerMetrics($telemetry) as $key => $value) {
+        foreach (TelemetryMetrics::deriveLayerMetrics($telemetry) as $key => $value) {
             if (! array_key_exists($key, $metrics) || $metrics[$key] === null) {
                 $metrics[$key] = $value;
             }
@@ -292,13 +325,9 @@ final class DataLayerDetail extends Component
         return $metrics;
     }
 
-    private function resolvedSignal(TelemetryLog $log): float
-    {
-        return (float) $log->signal_intensity !== 88.5
-            ? (float) $log->signal_intensity
-            : round(82.0 + (max(0.0, min(1.0, (float) $log->moisture_index)) * 9.5), 1);
-    }
-
+    /**
+     * @return array<string, array<string, string>>
+     */
     private static function layerDefinitions(): array
     {
         return [
@@ -308,7 +337,7 @@ final class DataLayerDetail extends Component
                 'metric_key' => 'flood_area',
                 'metric_label' => 'Flooded Area',
                 'unit' => 'km²',
-                'accent' => '#06b6d4',
+                'accent' => '#2f8ed8',
                 'description' => 'Monitor active inundation zones and surface-water expansion from SAR acquisitions.',
             ],
             'vegetation-change' => [
@@ -317,7 +346,7 @@ final class DataLayerDetail extends Component
                 'metric_key' => 'vegetation_loss',
                 'metric_label' => 'Vegetation Loss',
                 'unit' => '%',
-                'accent' => '#10b981',
+                'accent' => '#2da66a',
                 'description' => 'Track vegetation loss signals and regional change detected through radar observations.',
             ],
             'soil-moisture' => [
@@ -326,7 +355,7 @@ final class DataLayerDetail extends Component
                 'metric_key' => 'soil_saturation',
                 'metric_label' => 'Soil Saturation',
                 'unit' => '%',
-                'accent' => '#8b5cf6',
+                'accent' => '#d97706',
                 'description' => 'Compare soil saturation, telemetry signal quality, and regional moisture conditions.',
             ],
         ];

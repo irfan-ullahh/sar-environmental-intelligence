@@ -1,5 +1,5 @@
 <div x-data x-on:open-scan-drawer.window="$wire.selectScanPoint($event.detail.scanId)"
-    data-interactive-map='@json($mapData)' x-init="$dispatch('interactive-map-updated', { floodMapping: {{ $flood_mapping ? 'true' : 'false' }}, vegetationChanging: {{ $vegetation_changing ? 'true' : 'false' }}, soilMoisture: {{ $soil_moisture ? 'true' : 'false' }}, region: '{{ $region }}' })">
+    data-interactive-map='@json($mapData)' x-init="$dispatch('interactive-map-updated', { floodMapping: {{ $flood_mapping ? 'true' : 'false' }}, vegetationChanging: {{ $vegetation_changing ? 'true' : 'false' }}, soilMoisture: {{ $soil_moisture ? 'true' : 'false' }}, region: @js($region) })">
 
     <div class="page-fill h-[76vh]">
 
@@ -132,7 +132,7 @@
                             <div class="flex items-center gap-2 text-[10px]">
 
                                 <span
-                                    class="size-2 rounded-full {{ $scan['status'] === 'alert' ? 'bg-red-500' : ($scan['status'] === 'active' ? 'bg-[#10b981]' : 'bg-orange-500') }}"></span>
+                                    class="size-2 rounded-full {{ $scan['status'] === 'alert' ? 'bg-(--error)' : ($scan['status'] === 'active' ? 'bg-(--success)' : 'bg-(--warning)') }}"></span>
 
                                 <span class="text-(--text-secondary) flex-1 truncate">{{ $scan['region_name'] }}</span>
 
@@ -149,7 +149,7 @@
 
                 <button type="button" wire:click="downloadReport" wire:loading.attr="disabled"
                     wire:target="downloadReport"
-                    class="w-full cursor-pointer flex items-center justify-center gap-2 rounded-lg bg-[#4d49ff] py-2.5 text-sm font-medium text-white transition hover:bg-[#3f3bd9] disabled:cursor-not-allowed disabled:opacity-60">
+                    class="w-full cursor-pointer flex items-center justify-center gap-2 rounded-lg bg-(--accent) py-2.5 text-sm font-medium text-white transition hover:bg-(--accent-hover) disabled:cursor-not-allowed disabled:opacity-60">
 
                     <svg xmlns="http://www.w3.org/2000/svg" width="17" height="17" viewBox="1 1 22 22"
                         aria-hidden="true">
@@ -277,7 +277,7 @@
 
                         <p class="text-[10px] text-(--text-secondary)">Status</p>
 
-                        <p class="mt-1 text-xs font-medium capitalize text-[#10b981]">{{ $selectedScan->status }}</p>
+                        <p class="mt-1 text-xs font-medium capitalize text-(--success)">{{ $selectedScan->status }}</p>
 
                     </div>
 

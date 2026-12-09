@@ -12,6 +12,7 @@
 [![Tailwind CSS](https://img.shields.io/badge/Tailwind_CSS-4-06B6D4?style=flat-square&logo=tailwindcss&logoColor=white)](https://tailwindcss.com)
 [![Mapbox GL](https://img.shields.io/badge/Mapbox_GL-3-000000?style=flat-square&logo=mapbox&logoColor=white)](https://docs.mapbox.com/mapbox-gl-js)
 [![License](https://img.shields.io/badge/License-MIT-3DA639?style=flat-square)](#-license)
+[![CI](https://github.com/irfan-ullahh/sar-environmental-intelligence/actions/workflows/ci.yml/badge.svg)](https://github.com/irfan-ullahh/sar-environmental-intelligence/actions/workflows/ci.yml)
 
 [![Stars](https://img.shields.io/github/stars/irfan-ullahh/sar-environmental-intelligence?style=flat-square&color=1f5f9f)](https://github.com/irfan-ullahh/sar-environmental-intelligence/stargazers)
 [![Last commit](https://img.shields.io/github/last-commit/irfan-ullahh/sar-environmental-intelligence?style=flat-square&color=d64550)](https://github.com/irfan-ullahh/sar-environmental-intelligence/commits/main)
@@ -199,6 +200,10 @@ tests/Feature/       # Livewire & HTTP tests
 
 **Irfan Ullah Amin** — Team Lead & Full Stack Developer
 [GitHub](https://github.com/irfan-ullahh) · [LinkedIn](https://www.linkedin.com/in/irfan-ullahh/)
+
+## 🤝 Contributing & Security
+
+Contributions are welcome — see [CONTRIBUTING.md](CONTRIBUTING.md) for the local workflow, coding standards and PR checklist. For security issues, please follow [SECURITY.md](SECURITY.md) and report privately rather than opening a public issue.
 
 ## 🙏 Acknowledgements
 

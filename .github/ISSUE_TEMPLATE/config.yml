@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Security vulnerability
+    url: https://github.com/irfan-ullahh/sar-environmental-intelligence/security/policy
+    about: Please report security issues privately, not as public issues.
+  - name: Live demo
+    url: https://youtu.be/5Fbz8SBzqU4
+    about: Watch the 5-minute project walkthrough.
